@@ -180,12 +180,20 @@ ningún `.cabal` en `/home/marian01/ProyectosDev/`.
   la firma; `maxResubmissions` vale 0 por defecto. Errores nuevos:
   `ConfirmationTimeout`, `TransactionFailed` (texto acotado) y `NotLanded`.
   `wuss` 2.0.2.0 con `allow-newer: wuss:data-default` (ver ADR, decisión 10).
-  Pruebas: 40 en `solpus-core`, 81 en `solpus-client:unit` (con servidor
-  WebSocket falso), 22 en `solpus-app` (monad guionado) y 11 de integración
+  Pruebas: 40 en `solpus-core`, 83 en `solpus-client:unit` (con servidor
+  WebSocket falso y otro que no habla TLS), 22 en `solpus-app` (monad guionado) y 11 de integración
   contra Agave 4.4.1: `confirmed` por WebSocket en 0,37 s, `finalized` en 14 s,
   firma desconocida con `ConfirmationTimeout`, altura que avanza. Mutaciones de
   la política de reintentos: 8 de 8 detectadas (la primera pasada dejó una sin
   cubrir, la rama «espera informa fallo en cadena», y se añadió su prueba).
+  Hallazgo de la autorrevisión (P1, corregido antes de publicar): con `wss://`,
+  un puerto cerrado (`HostCannotConnect`) o un servidor que no habla TLS
+  (`HandshakeFailed`) escapaban como excepciones sin traducir en vez de caer a
+  la consulta de estado por HTTP, porque solo se capturaban `IOException` y las
+  de `websockets`. Ahora se captura toda excepción síncrona del transporte
+  (las asíncronas se relanzan) y dos pruebas lo cubren; sin la corrección fallan.
+  Notas P3: un estado `processed` puede descartarse después, pero eso acaba en
+  error y nunca en reenvío; la espera total puede llegar a ~2× el timeout.
   Prueba manual contra devnet (2026-11-20, solo lectura, sin claves): HTTPS
   devuelve altura y estado; la espera por `wss://` acaba en
   `ConfirmationTimeout` y no en error de red, lo que indica que TLS y la
