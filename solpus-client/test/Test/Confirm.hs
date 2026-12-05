@@ -26,9 +26,17 @@ import Network.Socket
   , socketPort
   , tupleToHostAddress
   )
+import Network.Socket.ByteString (sendAll)
 import Network.WebSockets qualified as WS
 import Solpus.Client.Class (MonadSolanaRead (..), SignatureStatus (..))
-import Solpus.Client.Config (Config (..), WsTarget (..), mkConfig, mkEndpoint, wsTarget)
+import Solpus.Client.Config
+  ( Config (..)
+  , WsTarget (..)
+  , localConfig
+  , mkConfig
+  , mkEndpoint
+  , wsTarget
+  )
 import Solpus.Client.Confirm (WsOutcome (..), awaitViaWebSocket)
 import Solpus.Client.Rpc (newEnv, runSolpusIO)
 import Solpus.Core.Error (SolpusError (..))
@@ -207,6 +215,31 @@ withWsServer handler action = bracket open close $ \sock -> do
         Right () -> pure ()
     pure ()
 
+{- | Escucha en un puerto libre y contesta texto plano a quien intente TLS. El
+endpoint es @https@ para que el cliente use @wss@ (el apretón de manos TLS falla).
+-}
+withPlainServer :: (Config -> IO a) -> IO a
+withPlainServer action = bracket open close $ \sock -> do
+  p <- socketPort sock
+  tid <- forkIO (forever (serve sock))
+  config <-
+    either
+      (fail . show)
+      pure
+      (mkConfig (T.pack ("https://127.0.0.1:" <> show (fromIntegral p :: Int))) Confirmed 5)
+  action config `finally` killThread tid
+ where
+  open = do
+    sock <- socket AF_INET Stream defaultProtocol
+    setSocketOption sock ReuseAddr 1
+    bind sock (SockAddrInet 0 (tupleToHostAddress (127, 0, 0, 1)))
+    listen sock 8
+    pure sock
+  serve sock = do
+    (conn, _) <- accept sock
+    _ <- forkIO ((`finally` close conn) (sendAll conn "HTTP/1.1 200 OK\r\n\r\nno soy TLS"))
+    pure ()
+
 webSocketTests :: TestTree
 webSocketTests =
   testGroup
@@ -254,4 +287,14 @@ webSocketTests =
         $ \config -> do
           env <- newEnv config
           awaitViaWebSocket env Confirmed 5 sig >>= (@?= WsEnded)
+    , testCase "wss a un puerto cerrado: no disponible, sin que escape la excepción de conexión" $ do
+        env <-
+          newEnv localConfig{configEndpoint = either (error . show) id (mkEndpoint "https://127.0.0.1:1")}
+        awaitViaWebSocket env Confirmed 1 sig >>= (@?= WsUnavailable)
+    , testCase
+        "wss contra un servidor que no habla TLS: no disponible, sin que escape el fallo del apretón"
+        $ withPlainServer
+        $ \config -> do
+          env <- newEnv config
+          awaitViaWebSocket env Confirmed 1 sig >>= (@?= WsUnavailable)
     ]

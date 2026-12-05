@@ -23,7 +23,15 @@ module Solpus.Client.Confirm
   , fetchBlockHeight
   ) where
 
-import Control.Exception (Handler (..), IOException, catches)
+import Control.Exception
+  ( Handler (..)
+  , IOException
+  , SomeAsyncException
+  , SomeException
+  , catches
+  , fromException
+  , throwIO
+  )
 import Data.Aeson (encode)
 import Data.ByteString.Lazy qualified as BL
 import Data.Maybe (fromMaybe)
@@ -73,6 +81,13 @@ awaitViaWebSocket env level seconds signature =
             `catches` [ Handler (\(_ :: IOException) -> pure (Just WsUnavailable))
                       , Handler (\(_ :: WS.ConnectionException) -> pure (Just WsEnded))
                       , Handler (\(_ :: WS.HandshakeException) -> pure (Just WsUnavailable))
+                      , -- Los fallos de conexión y de TLS (rechazo, apretón de manos,
+                        -- certificado) tienen tipos propios de la librería TLS. El
+                        -- WebSocket solo acelera: si no hay, decide el estado por
+                        -- HTTPS. Las excepciones asíncronas (cancelación) se relanzan.
+                        Handler $ \(e :: SomeException) -> case fromException e of
+                          Just (_ :: SomeAsyncException) -> throwIO e
+                          Nothing -> pure (Just WsUnavailable)
                       ]
         )
  where
