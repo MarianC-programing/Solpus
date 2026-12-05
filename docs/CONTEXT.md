@@ -1,6 +1,6 @@
 # Solpus — Contexto y estado de la sesión
 
-> Última actualización: 2026-11-19 · Sesión 4
+> Última actualización: 2026-11-20 · Sesión 5
 > Leer este archivo antes de continuar (regla 1 del `CLAUDE.md` general).
 
 ## 1. Qué es el proyecto
@@ -144,7 +144,7 @@ ningún `.cabal` en `/home/marian01/ProyectosDev/`.
   Limitaciones: solo POSIX; sin protección frente a volcados de memoria ni a
   otros procesos del mismo usuario; el entorno es más débil que el archivo.
   La clave solo se usa dentro de `signInstructions` (issue #9).
-- Transferir SOL (issue #9, en revisión). `Env` lleva una wallet opcional
+- Transferir SOL (issue #9, PR #32, mergeado). `Env` lleva una wallet opcional
   (`newEnvWith`); `submitTransfer` exige que el origen sea la wallet, consulta
   `getGenesisHash` y rechaza mainnet-beta (`MainnetRefused`) salvo
   `configAllowMainnet` (D5/D12); pide el blockhash a `confirmed`, firma con
@@ -169,6 +169,32 @@ ningún `.cabal` en `/home/marian01/ProyectosDev/`.
   sondeo (no hay WebSocket hasta el #10); un envío incierto no se resuelve solo;
   la comprobación de genesis añade una llamada por envío; revisión no
   independiente (la hará la persona responsable con otro agente).
+- Confirmación por WebSocket y reintentos (issue #10, en implementación local).
+  `Solpus.Client.Confirm` (cuarto módulo que importa el SDK) espera por
+  WebSocket y, si no llega confirmación, decide por `getSignatureStatuses`;
+  `MonadSolanaRead` gana `getSignatureStatus`, `getBlockHeight` y
+  `awaitConfirmation`, de modo que quien solo lee puede confirmar sin poder
+  gastar. `Solpus.App.Confirm` implementa `resolveUncertain` y
+  `transferAndConfirm`: un `SubmissionUncertain` solo pasa a `NotLanded` si la
+  altura supera `lastValidBlockHeight` + margen (10) y una segunda consulta no ve
+  la firma; `maxResubmissions` vale 0 por defecto. Errores nuevos:
+  `ConfirmationTimeout`, `TransactionFailed` (texto acotado) y `NotLanded`.
+  `wuss` 2.0.2.0 con `allow-newer: wuss:data-default` (ver ADR, decisión 10).
+  Pruebas: 40 en `solpus-core`, 81 en `solpus-client:unit` (con servidor
+  WebSocket falso), 22 en `solpus-app` (monad guionado) y 11 de integración
+  contra Agave 4.4.1: `confirmed` por WebSocket en 0,37 s, `finalized` en 14 s,
+  firma desconocida con `ConfirmationTimeout`, altura que avanza. Mutaciones de
+  la política de reintentos: 8 de 8 detectadas (la primera pasada dejó una sin
+  cubrir, la rama «espera informa fallo en cadena», y se añadió su prueba).
+  Prueba manual contra devnet (2026-11-20, solo lectura, sin claves): HTTPS
+  devuelve altura y estado; la espera por `wss://` acaba en
+  `ConfirmationTimeout` y no en error de red, lo que indica que TLS y la
+  suscripción funcionaron. No se observó una notificación real (no se envió
+  ninguna transacción). Limitaciones: `transferAndConfirm` y `resolveUncertain` no
+  se ejecutan contra el validador (cabal rechaza que `solpus-client:test` dependa
+  de `solpus-app`; solo la lógica guionada y las primitivas del cliente tienen
+  prueba); `wss://` no corre en CI ni se prueba el rechazo de certificados
+  inválidos; altura y estado vienen del mismo nodo; revisión no independiente.
 - Integración en CI (issue #30, PR #31, mergeado): job informativo `integration` con el
   validador fijado por `scripts/install-validator.sh`.
 
@@ -206,10 +232,10 @@ ningún `.cabal` en `/home/marian01/ProyectosDev/`.
 
 ## 5. Siguiente paso
 
-1. Cerrar el issue #9 (PR en revisión; revisión independiente a cargo de la
-   persona responsable, CI y merge con autorización) y el #30 (CI).
-2. Issue #10: confirmación por WebSocket y política de reintentos; incluye
-   resolver un `SubmissionUncertain` consultando la firma.
+1. Issue #10: commits, revisión (dos pasadas), push con su PR y merge con
+   autorización. Pendiente decidir si se abre un issue para un paquete de
+   integración que pruebe `transferAndConfirm` contra el validador.
+2. Issue #11: cuenta asociada y `transferChecked`.
 3. Seguimiento (P3): #25 a #29 (mensaje de `RpcError`, excepciones relanzadas,
    redirecciones HTTP, ELOOP, `Show` de `Wallet`).
 
