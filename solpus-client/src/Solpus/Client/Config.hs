@@ -13,6 +13,10 @@ module Solpus.Client.Config
   , mkEndpoint
   , endpointText
 
+    -- * WebSocket
+  , WsTarget (..)
+  , wsTarget
+
     -- * Configuración
   , Config (..)
   , mkConfig
@@ -43,6 +47,66 @@ endpointText (Endpoint url) = url
 
 data Scheme = Http | Https
   deriving (Eq)
+
+{- | Dónde conectar el WebSocket de un nodo. Su 'Show' no escribe la ruta: es
+la misma que la del RPC y puede llevar una clave de API.
+-}
+data WsTarget = WsTarget
+  { wsSecure :: !Bool
+  , wsHost :: !String
+  , wsPort :: !Int
+  , wsPath :: !String
+  }
+  deriving (Eq)
+
+instance Show WsTarget where
+  show target =
+    "WsTarget "
+      <> (if wsSecure target then "wss://" else "ws://")
+      <> wsHost target
+      <> ":"
+      <> show (wsPort target)
+
+{- | Dirección del WebSocket que corresponde a un 'Endpoint'. @http@ pasa a
+@ws@ y @https@ a @wss@, con la misma ruta y consulta (los proveedores sirven el
+WebSocket en la misma URL). Un nodo local arrancado con
+@solana-test-validator@ atiende el WebSocket en el puerto del RPC más uno
+(8899 y 8900); a un proveedor se conecta con el mismo puerto.
+-}
+wsTarget :: Endpoint -> WsTarget
+wsTarget (Endpoint url) =
+  WsTarget
+    { wsSecure = secure
+    , wsHost = T.unpack host
+    , wsPort = port
+    , wsPath = path
+    }
+ where
+  (secure, rest) = case (T.stripPrefix "https://" url, T.stripPrefix "http://" url) of
+    (Just r, _) -> (True, r)
+    (_, Just r) -> (False, r)
+    _ -> (False, url) -- inalcanzable: 'mkEndpoint' ya lo validó
+  (authority, afterAuthority) = T.break (`elem` ("/?#" :: String)) rest
+  (host, explicitPort) = case T.stripPrefix "[" authority of
+    Just inner ->
+      let (literal, afterLiteral) = T.breakOn "]" inner
+       in (literal, portOf (T.drop 1 afterLiteral))
+    Nothing ->
+      let (name, portPart) = T.breakOn ":" authority
+       in (name, portOf portPart)
+  portOf portPart = case T.stripPrefix ":" portPart of
+    Just digits | not (T.null digits) -> Just (T.foldl' (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 digits)
+    _ -> Nothing
+  port = case explicitPort of
+    Just p | not secure && isLocalHost host -> p + 1
+    Just p -> p
+    Nothing -> if secure then 443 else 80
+  path =
+    let tail' = T.unpack (T.takeWhile (/= '#') afterAuthority)
+     in case tail' of
+          "" -> "/"
+          '?' : _ -> '/' : tail'
+          _ -> tail'
 
 {- | Valida una URL de nodo. El texto rechazado no se conserva en el error.
 

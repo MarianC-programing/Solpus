@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module Test.Transfer (tests) where
+module Test.Transfer (tests, rpcResult, withFakeNode) where
 
 import Control.Concurrent (forkIO, killThread)
 import Control.Exception (bracket, finally)
