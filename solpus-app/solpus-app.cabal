@@ -10,7 +10,8 @@ common warnings
 
 library
   import:           warnings
-  exposed-modules:  Solpus.App.Info
+  exposed-modules:  Solpus.App.Confirm
+                    Solpus.App.Info
                     Solpus.App.Transfer
   build-depends:    base           >=4.18 && <4.19
                   , text           >=2.0  && <2.1
@@ -23,6 +24,7 @@ test-suite unit
   import:           warnings
   type:             exitcode-stdio-1.0
   main-is:          Main.hs
+  other-modules:    Test.Confirm
   hs-source-dirs:   test
   default-language: GHC2021
   build-depends:    base           >=4.18 && <4.19
@@ -32,3 +34,4 @@ test-suite unit
                   , solpus-core
                   , tasty
                   , tasty-hunit
+                  , transformers        >=0.6  && <0.7

@@ -9,6 +9,7 @@ import Solpus.Client.InMemory (emptyLedger, ledgerBalance, ledgerFromBalances, r
 import Solpus.Core.Error (SolpusError (..), ValidationError (..))
 import Solpus.Core.Lamports (Lamports (..))
 import Solpus.Core.Types (Address, addressFromBytes)
+import Test.Confirm qualified as Confirm
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -20,7 +21,8 @@ main =
   defaultMain $
     testGroup
       "solpus-app"
-      [ testCase "una transferencia correcta mueve los fondos" $ do
+      [ Confirm.tests
+      , testCase "una transferencia correcta mueve los fondos" $ do
           let ledger = ledgerFromBalances [(address 1, Lamports 5_000)]
               (result, after) = runInMemory ledger (transferSol (Transfer (address 1) (address 2) (Lamports 2_000)))
           assertBool ("debía tener éxito: " <> show result) (either (const False) (const True) result)

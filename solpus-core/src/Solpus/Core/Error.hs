@@ -84,6 +84,19 @@ data SolpusError
     __No se reenvía sola__: reenviar a ciegas podría duplicar el pago.
     -}
     SubmissionUncertain {uncertainSignature :: !Text, uncertainLastValidBlockHeight :: !Word64}
+  | {- | No se pudo confirmar la firma en el tiempo dado. Lleva la firma: la
+    transacción pudo haber llegado igualmente; consultar su estado antes de
+    tomar otra decisión.
+    -}
+    ConfirmationTimeout !Text
+  | {- | La transacción llegó a la cadena pero falló. El texto es el error del
+    nodo, acotado a 200 caracteres.
+    -}
+    TransactionFailed !Text
+  | {- | La transacción expiró sin entrar a la cadena: pasó su última altura
+    válida (con margen) y la firma no existe. Es seguro rehacerla.
+    -}
+    NotLanded
   | -- | El nodo respondió con un error JSON-RPC.
     RpcError {rpcCode :: !Int, rpcMessage :: !Text}
   | {- | No se pudo hablar con el nodo. El texto es una descripción fija del

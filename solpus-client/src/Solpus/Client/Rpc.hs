@@ -2,8 +2,9 @@
 
 {- | Implementación real de 'MonadSolanaRead' sobre @solana-haskell-sdk@.
 
-Es, junto con @Solpus.Client.Tx@ y @Solpus.Client.Wallet@, uno de los pocos
-módulos que importan el SDK (comprobado por @scripts/check-boundaries.sh@).
+Es, junto con @Solpus.Client.Env@, @Solpus.Client.Confirm@, @Solpus.Client.Tx@ y
+@Solpus.Client.Wallet@, uno de los pocos módulos que importan el SDK
+(comprobado por @scripts/check-boundaries.sh@).
 
 Decisiones tomadas tras el spike #4 y la lectura del SDK 1.4.0.0:
 
@@ -41,22 +42,10 @@ module Solpus.Client.Rpc
 import Control.Exception (Handler (..), catches)
 import Control.Monad.Trans.Except (ExceptT (..), except, runExceptT)
 import Control.Monad.Trans.Reader (ReaderT (..))
-import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Word (Word64)
-import Network.HTTP.Client
-  ( HttpException (..)
-  , HttpExceptionContent (..)
-  , Manager
-  , ManagerSettings (managerResponseTimeout)
-  , newManager
-  , responseStatus
-  , responseTimeoutMicro
-  )
-import Network.HTTP.Client.TLS (tlsManagerSettings)
-import Network.HTTP.Types.Status (statusCode)
+import Network.HTTP.Client (HttpException (..))
 import Network.JsonRpc.TinyClient (JsonRpc (..), JsonRpcException (..))
-import Network.JsonRpc.TinyClient qualified as Rpc
 import Network.Solana.Core.Account (Lamport (..))
 import Network.Solana.Core.Crypto
   ( SolanaPublicKey
@@ -75,39 +64,16 @@ import Network.Solana.RPC.HTTP.Types
   , RPCResponse (..)
   , defaultConfigObject
   )
-import Network.Web3.Provider (Provider (HttpProvider), Web3Error (..), runWeb3With)
+import Network.Web3.Provider (Provider (HttpProvider), runWeb3With)
 import Solpus.Client.Class (MonadSolana (..), MonadSolanaRead (..), Transfer (..))
 import Solpus.Client.Config (Config (..), endpointText)
+import Solpus.Client.Confirm (awaitIO, fetchBlockHeight, fetchSignatureStatus)
+import Solpus.Client.Env
 import Solpus.Client.Tx (SignedTransfer (..), buildTransfer)
-import Solpus.Client.Wallet (Wallet, walletAddress)
+import Solpus.Client.Wallet (walletAddress)
 import Solpus.Core.Error (SolpusError (..), ValidationError (..), WalletError (..))
 import Solpus.Core.Lamports (Lamports (..))
 import Solpus.Core.Types (Address, Signature, addressText, commitmentText, signatureText)
-
--- | Configuración y gestor de conexiones HTTP compartidos entre llamadas.
-data Env = Env
-  { envConfig :: !Config
-  , envManager :: !Manager
-  , envWallet :: !(Maybe Wallet)
-  -- ^ Clave de firma. Sin ella solo funcionan las lecturas.
-  }
-
-{- | Crea el entorno. Aplica el timeout de respuesta de la configuración; el
-de conexión lo fija el sistema operativo.
--}
-newEnv :: Config -> IO Env
-newEnv config = newEnvWith config Nothing
-
--- | Como 'newEnv', con una wallet opcional para poder enviar transferencias.
-newEnvWith :: Config -> Maybe Wallet -> IO Env
-newEnvWith config wallet = do
-  manager <-
-    newManager
-      tlsManagerSettings
-        { managerResponseTimeout =
-            responseTimeoutMicro (configTimeoutSeconds config * 1_000_000)
-        }
-  pure (Env config manager wallet)
 
 -- | Mónada que ejecuta operaciones contra un nodo real.
 newtype SolpusIO a = SolpusIO (ReaderT Env IO a)
@@ -118,6 +84,9 @@ runSolpusIO env (SolpusIO action) = runReaderT action env
 
 instance MonadSolanaRead SolpusIO where
   getBalance address = SolpusIO (ReaderT (`fetchBalance` address))
+  getSignatureStatus signature = SolpusIO (ReaderT (`fetchSignatureStatus` signature))
+  getBlockHeight = SolpusIO (ReaderT fetchBlockHeight)
+  awaitConfirmation level seconds signature = SolpusIO (ReaderT (\env -> awaitIO env level seconds signature))
 
 instance MonadSolana SolpusIO where
   submitTransfer transfer = SolpusIO (ReaderT (`sendTransfer` transfer))
@@ -199,13 +168,6 @@ sendSigned env signed lastValid =
   onHttp err@(InvalidUrlException _ _) = pure (Left (classifyHttp err))
   onHttp _ = pure (Left uncertain)
 
-providerOf :: Env -> Provider
-providerOf = HttpProvider . T.unpack . endpointText . configEndpoint . envConfig
-
--- | Lecturas y envío a @confirmed@, independientemente de la configuración.
-confirmedOptions :: ConfigurationObject
-confirmedOptions = defaultConfigObject{commitment = Just "confirmed"}
-
 -- | @getLatestBlockhash@ con objeto de configuración (commitment).
 getLatestBlockhashWith ::
   (JsonRpc m) =>
@@ -239,43 +201,3 @@ getBalanceWith ::
   ConfigurationObject ->
   m (RPCResponse Lamport)
 getBalanceWith = remote "getBalance"
-
-{- | Traduce las dos familias de excepciones que el SDK lanza. Cualquier otra
-se relanza.
--}
-translating :: IO (Either SolpusError a) -> IO (Either SolpusError a)
-translating action =
-  action
-    `catches` [ Handler (pure . Left . classifyJsonRpc)
-              , Handler (pure . Left . classifyHttp)
-              ]
-
--- | Error JSON-RPC del nodo, o respuesta que no se pudo interpretar.
-classifyJsonRpc :: JsonRpcException -> SolpusError
-classifyJsonRpc (CallException err) =
-  RpcError (Rpc.errCode err) (Rpc.errMessage err)
-classifyJsonRpc (ParsingException why) = InvalidResponse (bounded why)
-
-{- | Fallo de red. El texto es fijo por tipo de fallo y __no incluye la URL__
-ni ninguna parte de la petición.
--}
-classifyHttp :: HttpException -> SolpusError
-classifyHttp (InvalidUrlException _ _) = NetworkFailure "la URL del nodo no es válida"
-classifyHttp (HttpExceptionRequest _ content) = NetworkFailure $ case content of
-  ConnectionTimeout -> "se agotó el tiempo para conectar con el nodo"
-  ResponseTimeout -> "el nodo no respondió a tiempo"
-  ConnectionFailure _ -> "no se pudo conectar con el nodo"
-  TlsNotSupported -> "el nodo no admite TLS"
-  StatusCodeException response _ ->
-    "el nodo respondió con HTTP " <> T.pack (show (statusCode (responseStatus response)))
-  _ -> "error de red al hablar con el nodo"
-
--- | Errores que el proveedor de @web3@ devuelve como valor.
-classifyWeb3 :: Web3Error -> SolpusError
-classifyWeb3 (JsonRpcFail why) = InvalidResponse ("fallo JSON-RPC: " <> bounded why)
-classifyWeb3 (ParserFail why) = InvalidResponse ("respuesta ilegible: " <> bounded why)
-classifyWeb3 (UserFail why) = InvalidResponse ("fallo del proveedor: " <> bounded why)
-
--- | Acota el texto que viene del nodo para que no pueda crecer sin límite.
-bounded :: String -> Text
-bounded = T.take 200 . T.pack

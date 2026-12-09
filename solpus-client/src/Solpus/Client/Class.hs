@@ -17,11 +17,15 @@ module Solpus.Client.Class
   ( MonadSolanaRead (..)
   , MonadSolana (..)
   , Transfer (..)
+  , SignatureStatus (..)
+  , reachedLevel
   ) where
 
+import Data.Text (Text)
+import Data.Word (Word64)
 import Solpus.Core.Error (SolpusError)
 import Solpus.Core.Lamports (Lamports)
-import Solpus.Core.Types (Address, Signature)
+import Solpus.Core.Types (Address, Commitment, Signature)
 
 -- | Transferencia de SOL entre dos direcciones.
 data Transfer = Transfer
@@ -30,6 +34,24 @@ data Transfer = Transfer
   , transferAmount :: !Lamports
   }
   deriving (Eq, Show)
+
+{- | Lo que el nodo sabe de una transacción ya vista. Una transacción que el
+nodo no conoce no tiene 'SignatureStatus' (se representa con 'Nothing').
+-}
+data SignatureStatus = SignatureStatus
+  { statusSlot :: !Word64
+  , statusLevel :: !(Maybe Commitment)
+  -- ^ Nivel de confirmación alcanzado, si el nodo lo informa.
+  , statusFailure :: !(Maybe Text)
+  -- ^ Error de la transacción en cadena, acotado a 200 caracteres.
+  }
+  deriving (Eq, Show)
+
+-- | ¿La transacción alcanzó al menos este nivel (y no falló)?
+reachedLevel :: Commitment -> SignatureStatus -> Bool
+reachedLevel wanted status = case (statusFailure status, statusLevel status) of
+  (Nothing, Just level) -> level >= wanted
+  _ -> False
 
 {- | Consultas de solo lectura. Cada una devuelve un 'Either': los fallos de red
 y del nodo son valores esperables, no excepciones.
@@ -40,9 +62,25 @@ class (Monad m) => MonadSolanaRead m where
   -}
   getBalance :: Address -> m (Either SolpusError Lamports)
 
+  {- | Estado de una firma, o 'Nothing' si el nodo no la conoce. Se consulta a
+  @confirmed@ y busca también en el historial reciente.
+  -}
+  getSignatureStatus :: Signature -> m (Either SolpusError (Maybe SignatureStatus))
+
+  -- | Altura de bloque actual del nodo, a @confirmed@.
+  getBlockHeight :: m (Either SolpusError Word64)
+
+  {- | Espera a que una firma alcance un nivel de confirmación, hasta el límite
+  de segundos dado. Si el nodo informa que la transacción falló, devuelve
+  'TransactionFailed'; si no llega a tiempo, 'ConfirmationTimeout'. La
+  decisión final se toma con 'getSignatureStatus', no con textos del
+  transporte.
+  -}
+  awaitConfirmation :: Commitment -> Int -> Signature -> m (Either SolpusError SignatureStatus)
+
 -- | Operaciones que cambian el estado de la red. Incluye las de solo lectura.
 class (MonadSolanaRead m) => MonadSolana m where
   {- | Envía una transferencia y devuelve su firma. Que la firma llegue a un
-  nivel de confirmación concreto es asunto de otra operación (issue #10).
+  nivel de confirmación concreto es asunto de 'awaitConfirmation'.
   -}
   submitTransfer :: Transfer -> m (Either SolpusError Signature)
