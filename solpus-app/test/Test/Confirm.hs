@@ -131,6 +131,19 @@ normal =
       let (r, s) = run (policy 3) empty'{queuedSubmits = [Left (RpcError (-32002) "sin fondos")]}
       r @?= Left (RpcError (-32002) "sin fondos")
       calls s @?= ["submit"]
+  , testCase "enviada y la espera falla con un error genérico: ConfirmationTimeout con la firma" $ do
+      let generic =
+            [ NetworkFailure "no se pudo conectar con el nodo"
+            , RpcError (-32005) "nodo atrasado"
+            , InvalidResponse "respuesta ilegible"
+            ]
+      mapM_
+        ( \err -> do
+            let (r, s) = run (policy 3) empty'{queuedSubmits = [Right (sigOf 1)], queuedAwaits = [Left err]}
+            r @?= Left (ConfirmationTimeout (signatureText (sigOf 1)))
+            calls s @?= ["submit", "await"]
+        )
+        generic
   , testCase "enviada pero sin confirmar a tiempo: ConfirmationTimeout y no se reenvía" $ do
       let timeout' = ConfirmationTimeout (signatureText (sigOf 1))
           (r, s) = run (policy 3) empty'{queuedSubmits = [Right (sigOf 1)], queuedAwaits = [Left timeout']}
@@ -246,11 +259,67 @@ uncertainCases =
         Left (TransactionFailed _) -> pure ()
         other -> assertFailure ("se esperaba TransactionFailed: " <> show other)
       count "submit" s @?= 1
-  , testCase "un fallo al consultar el estado se devuelve sin reenviar" $ do
+  , testCase "un fallo al consultar el estado conserva el SubmissionUncertain original" $ do
       let boom = NetworkFailure "no se pudo conectar con el nodo"
           (r, s) =
             run (policy 3) empty'{queuedSubmits = [Left (uncertain (sigOf 1))], queuedStatuses = [Left boom]}
-      r @?= Left boom
+      r @?= Left (uncertain (sigOf 1))
+      calls s @?= ["submit", "status"]
+  , testCase
+      "incierto, pendiente y falla la segunda consulta: conserva el original"
+      $ do
+        let boom = NetworkFailure "no se pudo conectar con el nodo"
+            (r, s) =
+              run
+                (policy 3)
+                empty'
+                  { queuedSubmits = [Left (uncertain (sigOf 1))]
+                  , queuedStatuses = [Right Nothing, Left boom]
+                  , queuedHeights = [Right lastValid]
+                  , queuedAwaits = [Left (ConfirmationTimeout (signatureText (sigOf 1)))]
+                  }
+        r @?= Left (uncertain (sigOf 1))
+        count "submit" s @?= 1
+  , testCase "incierto y falla la lectura de la altura: conserva el original" $ do
+      let boom = NetworkFailure "no se pudo conectar con el nodo"
+          (r, s) =
+            run
+              (policy 3)
+              empty'
+                { queuedSubmits = [Left (uncertain (sigOf 1))]
+                , queuedStatuses = [Right Nothing]
+                , queuedHeights = [Left boom]
+                }
+      r @?= Left (uncertain (sigOf 1))
+      count "submit" s @?= 1
+  , testCase "incierto, el estado dice llegó y falla la espera: ConfirmationTimeout con la firma" $ do
+      let (r, s) =
+            run
+              (policy 3)
+              empty'
+                { queuedSubmits = [Left (uncertain (sigOf 1))]
+                , queuedStatuses = [Right (Just landed)]
+                , queuedAwaits = [Left (NetworkFailure "x")]
+                }
+      r @?= Left (ConfirmationTimeout (signatureText (sigOf 1)))
+      count "submit" s @?= 1
+  , testCase "un llamador que reintenta ante el error recibido no paga dos veces" $ do
+      -- El llamador ve el resultado de la primera llamada. Si el error le deja
+      -- distinguir 'ya enviado' de 'no enviado', no reintenta; si no, reenvía.
+      let boom = NetworkFailure "no se pudo conectar con el nodo"
+          script =
+            empty'
+              { queuedSubmits = [Right (sigOf 1), Right (sigOf 2)]
+              , queuedAwaits = [Left boom]
+              }
+          callerRetrying = do
+            first <- transferAndConfirm (policy 0) transfer
+            case first of
+              Left (ConfirmationTimeout _) -> pure first
+              Left (SubmissionUncertain _ _) -> pure first
+              Left _ -> transferAndConfirm (policy 0) transfer
+              Right _ -> pure first
+          (_, s) = runScript script callerRetrying
       count "submit" s @?= 1
   ]
 

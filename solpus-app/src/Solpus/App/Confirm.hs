@@ -18,7 +18,10 @@ transacción original todavía puede entrar a la cadena. Por eso:
 * Rehacer la transferencia con un blockhash nuevo es __opt-in__
   ('policyMaxResubmissions', 0 por defecto) y solo ocurre tras probar la
   expiración. La transacción nueva es otra (otra firma).
-* Un error definitivo del nodo (por ejemplo @RpcError@) no se reintenta.
+* Un error definitivo del nodo ANTES del envio (por ejemplo @RpcError@) no se
+  reintenta. Despues del envio ningun error generico se devuelve crudo: se
+  conserva la firma ('ConfirmationTimeout') o el 'SubmissionUncertain'
+  original, para que quien llama consulte el estado en lugar de reenviar.
 
 Si una transferencia se envía bien pero no se confirma a tiempo se devuelve
 'ConfirmationTimeout' con la firma: no se conoce su altura límite, así que no
@@ -43,7 +46,7 @@ import Solpus.Client.Class
   , Transfer
   )
 import Solpus.Core.Error (SolpusError (..))
-import Solpus.Core.Types (Commitment (..), Signature)
+import Solpus.Core.Types (Commitment (..), Signature, signatureText)
 import Solpus.Core.Validate (parseSignature)
 
 -- | Cómo confirmar y cuándo se permite rehacer una transferencia.
@@ -144,7 +147,13 @@ transferAndConfirm policy transfer = attempt 1
 
   confirm n signature = do
     awaited <- awaitConfirmation (policyLevel policy) (policyTimeoutSeconds policy) signature
-    pure (fmap (\status -> ConfirmedTransfer signature status n) awaited)
+    pure $ case awaited of
+      Right status -> Right (ConfirmedTransfer signature status n)
+      -- Un fallo definitivo en cadena se informa tal cual.
+      Left failed@(TransactionFailed _) -> Left failed
+      -- Cualquier otro fallo ocurre despues del envio: se conserva la firma
+      -- para que el llamador consulte el estado en vez de reenviar.
+      Left _ -> Left (ConfirmationTimeout (signatureText signature))
 
   -- Un envío incierto: resolver; si sigue pendiente, esperar y resolver una
   -- vez más; si aun así no se sabe, devolver el error original.
@@ -164,7 +173,9 @@ transferAndConfirm policy transfer = attempt 1
       other -> settle n uncertain signature other
 
   settle n uncertain signature resolution = case resolution of
-    Left err -> pure (Left err)
+    -- Fallar al resolver no prueba que la transaccion no entrara: se devuelve
+    -- el SubmissionUncertain original (firma y altura limite).
+    Left _ -> pure (Left uncertain)
     Right (Landed _) -> confirm n signature
     Right (Failed failure) -> pure (Left (TransactionFailed failure))
     Right Pending -> pure (Left uncertain)
