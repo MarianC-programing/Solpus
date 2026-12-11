@@ -325,6 +325,34 @@ sendTests =
                 other' -> assertFailure ("se esperaba RpcError: " <> show other')
               calls <- readIORef seen
               length (filter ((== "sendTransaction") . fst) calls) @?= 1
+    , testCase "el nodo dice 'ya procesada': Right con la firma calculada, sin reintento" $
+        withTestWallet $ \wallet ->
+          withFakeNode
+            ( \m b ->
+                if m == "sendTransaction"
+                  then
+                    Just
+                      (rpcError (-32002) "Transaction simulation failed: This transaction has already been processed")
+                  else healthy m b
+            )
+            $ \config seen -> do
+              r <- submit config (Just wallet) (mkTransfer wallet)
+              calls <- readIORef seen
+              r @?= Right (signatureInRequest (fromMaybe "" (lookup "sendTransaction" calls)))
+              length (filter ((== "sendTransaction") . fst) calls) @?= 1
+    , testCase "otro -32002 con texto distinto sigue siendo RpcError" $
+        withTestWallet $ \wallet ->
+          withFakeNode
+            ( \m b ->
+                if m == "sendTransaction"
+                  then Just (rpcError (-32002) "Transaction simulation failed: Blockhash not found")
+                  else healthy m b
+            )
+            $ \config _ -> do
+              r <- submit config (Just wallet) (mkTransfer wallet)
+              case r of
+                Left (RpcError code _) -> code @?= (-32002)
+                other' -> assertFailure ("se esperaba RpcError: " <> show other')
     , testCase "firma del nodo distinta de la calculada: InternalError" $
         withTestWallet $ \wallet ->
           withFakeNode
