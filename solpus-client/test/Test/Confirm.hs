@@ -68,6 +68,7 @@ tests =
     [ targetTests
     , statusTests
     , fallbackTests
+    , viaWebSocketTests
     , webSocketTests
     ]
 
@@ -239,6 +240,90 @@ withPlainServer action = bracket open close $ \sock -> do
     (conn, _) <- accept sock
     _ <- forkIO ((`finally` close conn) (sendAll conn "HTTP/1.1 200 OK\r\n\r\nno soy TLS"))
     pure ()
+
+{- | Nodo falso HTTP y, en el puerto siguiente, un WebSocket: lo que hay en un
+validador local (el cliente deriva el puerto del WebSocket sumando uno). Si el
+puerto siguiente está ocupado, se vuelve a intentar con otro par.
+-}
+withNodeAndWs ::
+  (String -> String -> Maybe String) -> (WS.Connection -> IO ()) -> (Config -> IO a) -> IO a
+withNodeAndWs http wsHandler action = go (20 :: Int)
+ where
+  go 0 = fail "no se encontró un par de puertos consecutivos libres"
+  go n = do
+    result <- withFakeNode http $ \config _ -> do
+      let wsPortNumber = wsPort (wsTarget (configEndpoint config))
+      bound <- try (bindAt wsPortNumber) :: IO (Either SomeException Socket)
+      case bound of
+        Left _ -> pure Nothing
+        Right sock -> do
+          tid <- forkIO (forever (serve sock))
+          Just <$> action config `finally` (killThread tid >> close sock)
+    maybe (go (n - 1)) pure result
+  bindAt port = do
+    sock <- socket AF_INET Stream defaultProtocol
+    setSocketOption sock ReuseAddr 1
+    bind sock (SockAddrInet (fromIntegral port) (tupleToHostAddress (127, 0, 0, 1)))
+    listen sock 8
+    pure sock
+  serve :: Socket -> IO ()
+  serve sock = do
+    (conn, _) <- accept sock
+    _ <- forkIO $ (`finally` close conn) $ do
+      pending <- WS.makePendingConnection conn WS.defaultConnectionOptions
+      connection <- WS.acceptRequest pending
+      r <- try (wsHandler connection)
+      case r of
+        Left (_ :: SomeException) -> pure ()
+        Right () -> pure ()
+    pure ()
+
+-- | El WebSocket confirma la firma en el slot 5 (lo que haría un nodo real).
+notifyConfirmed :: WS.Connection -> IO ()
+notifyConfirmed connection = do
+  _ <- WS.receiveData connection :: IO BS.ByteString
+  WS.sendTextData connection ("{\"jsonrpc\":\"2.0\",\"result\":23784,\"id\":1}" :: BS.ByteString)
+  WS.sendTextData
+    connection
+    ( "{\"jsonrpc\":\"2.0\",\"method\":\"signatureNotification\",\"params\":{\"result\":{\"context\":{\"slot\":5},\"value\":{\"err\":null}},\"subscription\":23784}}" ::
+        BS.ByteString
+    )
+
+{- | El WebSocket solo avisa: el resultado sale siempre del estado por HTTP, de
+modo que un WebSocket manipulado no puede fabricar una confirmación.
+-}
+viaWebSocketTests :: TestTree
+viaWebSocketTests =
+  testGroup
+    "espera con WebSocket: decide el estado por HTTP"
+    [ testCase "el WebSocket confirma pero el nodo no conoce la firma: ConfirmationTimeout" $
+        withNodeAndWs (statusNode "null") notifyConfirmed $ \config -> do
+          env <- newEnv config
+          runSolpusIO env (awaitConfirmation Confirmed 5 sig)
+            >>= (@?= Left (ConfirmationTimeout (signatureText sig)))
+    , testCase "el WebSocket confirma pero el nodo solo la ve en processed: no se da por confirmada" $
+        withNodeAndWs (statusNode (okEntry "processed")) notifyConfirmed $ \config -> do
+          env <- newEnv config
+          runSolpusIO env (awaitConfirmation Confirmed 5 sig)
+            >>= (@?= Left (ConfirmationTimeout (signatureText sig)))
+    , testCase "el WebSocket confirma y el nodo lo corrobora: se devuelve el estado del nodo" $
+        withNodeAndWs (statusNode (okEntry "finalized")) notifyConfirmed $ \config -> do
+          env <- newEnv config
+          runSolpusIO env (awaitConfirmation Confirmed 5 sig)
+            >>= (@?= Right (SignatureStatus 5 (Just Finalized) Nothing))
+    , testCase "el WebSocket confirma pero el nodo dice que falló: TransactionFailed"
+        $ withNodeAndWs
+          ( statusNode
+              "{\"slot\":5,\"confirmations\":1,\"err\":{\"InstructionError\":[0,{\"Custom\":1}]},\"confirmationStatus\":\"confirmed\"}"
+          )
+          notifyConfirmed
+        $ \config -> do
+          env <- newEnv config
+          result <- runSolpusIO env (awaitConfirmation Confirmed 5 sig)
+          case result of
+            Left (TransactionFailed _) -> pure ()
+            other -> assertFailure ("se esperaba TransactionFailed: " <> show other)
+    ]
 
 webSocketTests :: TestTree
 webSocketTests =

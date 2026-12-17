@@ -23,6 +23,7 @@ module Solpus.Client.Confirm
   , fetchBlockHeight
   ) where
 
+import Control.Concurrent (threadDelay)
 import Control.Exception
   ( Handler (..)
   , IOException
@@ -106,22 +107,39 @@ awaitViaWebSocket env level seconds signature =
   connect True host port = runSecureClient host (fromIntegral port)
   connect False host port = WS.runClient host port
 
-{- | Espera a que una firma alcance un nivel. Si el WebSocket no la confirma,
-decide por el estado que informa el nodo: llegó, falló en cadena o no se sabe.
+{- | Espera a que una firma alcance un nivel. El WebSocket solo avisa pronto:
+__el resultado siempre sale del estado que informa el nodo por HTTP__, tanto
+con notificación como sin ella. Así un endpoint WebSocket manipulado no puede
+fabricar una confirmación (auditoría run-1, decisión del 2026-12-08).
+Tras una notificación se reintenta la consulta unas pocas veces, porque el
+estado puede tardar unos milisegundos en ser visible por HTTP.
 -}
 awaitIO :: Env -> Commitment -> Int -> Signature -> IO (Either SolpusError SignatureStatus)
 awaitIO env level seconds signature = do
   outcome <- awaitViaWebSocket env level seconds signature
-  case outcome of
-    WsConfirmed slot -> pure (Right (SignatureStatus slot (Just level) Nothing))
-    _ -> do
-      status <- fetchSignatureStatus env signature
-      pure $ case status of
-        Left err -> Left err
-        Right (Just s)
-          | Just failure <- statusFailure s -> Left (TransactionFailed failure)
-          | reachedLevel level s -> Right s
-        Right _ -> Left (ConfirmationTimeout (signatureText signature))
+  let attempts = case outcome of
+        WsConfirmed _ -> verifyAttempts
+        _ -> 1
+  verify attempts
+ where
+  verify :: Int -> IO (Either SolpusError SignatureStatus)
+  verify attemptsLeft = do
+    status <- fetchSignatureStatus env signature
+    case status of
+      Left err -> pure (Left err)
+      Right (Just s)
+        | Just failure <- statusFailure s -> pure (Left (TransactionFailed failure))
+        | reachedLevel level s -> pure (Right s)
+      Right _
+        | attemptsLeft > 1 -> threadDelay verifyDelayMicros >> verify (attemptsLeft - 1)
+        | otherwise -> pure (Left (ConfirmationTimeout (signatureText signature)))
+
+-- | Consultas HTTP tras una notificación del WebSocket, y pausa entre ellas.
+verifyAttempts :: Int
+verifyAttempts = 4
+
+verifyDelayMicros :: Int
+verifyDelayMicros = 300_000
 
 -- | Estado de una firma, o 'Nothing' si el nodo no la conoce.
 fetchSignatureStatus :: Env -> Signature -> IO (Either SolpusError (Maybe SignatureStatus))
