@@ -35,8 +35,8 @@ autorización** para cualquier cambio externo o irreversible.
    sh scripts/check-boundaries.sh
    cabal build all --ghc-options=-Werror
    cabal test all --ghc-options=-Werror
-   .tools/bin/fourmolu --mode check $(git ls-files '*.hs')
-   .tools/bin/hlint $(git ls-files '*.hs')
+   git ls-files -z -- '*.hs' | xargs -0 .tools/bin/fourmolu --mode check --
+   git ls-files -z -- '*.hs' | xargs -0 .tools/bin/hlint --
    ```
    Los hooks (`pre-commit`: formato y lint;
    `pre-push`: fronteras, build sin advertencias y `cabal test all`) y CI
