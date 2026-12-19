@@ -56,6 +56,12 @@ jsonRpcTests =
         case classifyJsonRpc (JR.ParsingException (replicate 5000 'x')) of
           InvalidResponse t -> T.length t @?= 200
           other -> assertFailure ("se esperaba InvalidResponse, llegó " <> show other)
+    , testCase "el mensaje de un error JSON-RPC del nodo también se acota, y el código se conserva" $
+        case classifyJsonRpc (JR.CallException (JR.RpcError (-32005) (T.replicate 5000 "y") Nothing)) of
+          RpcError code t -> do
+            code @?= (-32005)
+            T.length t @?= 200
+          other -> assertFailure ("se esperaba RpcError, llegó " <> show other)
     ]
 
 httpTests :: TestTree

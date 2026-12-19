@@ -68,7 +68,7 @@ import Network.Solana.RPC.HTTP.Types
   )
 import Network.Web3.Provider (Provider (HttpProvider), runWeb3With)
 import Solpus.Client.Class (MonadSolana (..), MonadSolanaRead (..), Transfer (..))
-import Solpus.Client.Config (Config (..), endpointText)
+import Solpus.Client.Config (configAllowMainnet, configCommitment, configEndpoint, endpointText)
 import Solpus.Client.Confirm (awaitIO, fetchBlockHeight, fetchSignatureStatus)
 import Solpus.Client.Env
 import Solpus.Client.Tx (SignedTransfer (..), buildTransfer)

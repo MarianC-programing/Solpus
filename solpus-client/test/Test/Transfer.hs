@@ -34,7 +34,7 @@ import Network.Socket.ByteString (recv, sendAll)
 import Network.Solana.Core.Block (BlockHash (..))
 import Network.Solana.Core.Crypto (fromBase64String, toBase58String)
 import Solpus.Client.Class (MonadSolana (..), Transfer (..))
-import Solpus.Client.Config (Config (..), mkConfig)
+import Solpus.Client.Config (Config, mkConfig, withAllowMainnet)
 import Solpus.Client.Rpc (mainnetGenesisHash, newEnvWith, runSolpusIO)
 import Solpus.Client.Tx (SignedTransfer (..), buildTransfer)
 import Solpus.Client.Wallet (Wallet, walletAddress)
@@ -261,7 +261,7 @@ guardTests =
                 if m == "getGenesisHash" then Just (rpcResult ("\"" <> mainnetGenesisHash <> "\"")) else healthy m b
             )
             $ \config seen -> do
-              r <- submit config{configAllowMainnet = True} (Just wallet) (mkTransfer wallet)
+              r <- submit (withAllowMainnet True config) (Just wallet) (mkTransfer wallet)
               assertBool ("debía enviar: " <> show r) (either (const False) (const True) r)
               methods seen >>= (@?= ["getLatestBlockhash", "sendTransaction"])
     , testCase "si no se puede comprobar la red, no se envía" $

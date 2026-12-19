@@ -45,7 +45,7 @@ import Solpus.Client.Class
   , SignatureStatus (..)
   , Transfer (..)
   )
-import Solpus.Client.Config (Config (..), localConfig)
+import Solpus.Client.Config (localConfig, withCommitment)
 import Solpus.Client.Rpc
 import Solpus.Client.Tx (SignedTransfer (..), buildTransfer)
 import Solpus.Client.Wallet (Wallet, loadWalletFile)
@@ -97,7 +97,7 @@ main = do
 run :: IO ()
 run = do
   confirmedEnv <- newEnv localConfig
-  finalizedEnv <- newEnv localConfig{configCommitment = Finalized}
+  finalizedEnv <- newEnv (withCommitment Finalized localConfig)
   defaultMain $
     localOption (NumThreads 1) $
       withResource (startValidator confirmedEnv) stopValidator $ \_ ->

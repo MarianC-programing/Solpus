@@ -30,11 +30,13 @@ import Network.Socket.ByteString (sendAll)
 import Network.WebSockets qualified as WS
 import Solpus.Client.Class (MonadSolanaRead (..), SignatureStatus (..))
 import Solpus.Client.Config
-  ( Config (..)
+  ( Config
   , WsTarget (..)
+  , configEndpoint
   , localConfig
   , mkConfig
   , mkEndpoint
+  , withEndpoint
   , wsTarget
   )
 import Solpus.Client.Confirm (WsOutcome (..), awaitViaWebSocket)
@@ -331,7 +333,7 @@ webSocketTests =
     "WebSocket"
     [ testCase "sin nadie escuchando: no disponible" $
         withWsServer (const (pure ())) $ \config -> do
-          env <- newEnv config{configEndpoint = either (error . show) id (mkEndpoint "http://127.0.0.1:1")}
+          env <- newEnv (withEndpoint (either (error . show) id (mkEndpoint "http://127.0.0.1:1")) config)
           awaitViaWebSocket env Confirmed 1 sig >>= (@?= WsUnavailable)
     , testCase "el nodo notifica la firma: confirmada en su slot"
         $ withWsServer
@@ -374,7 +376,7 @@ webSocketTests =
           awaitViaWebSocket env Confirmed 5 sig >>= (@?= WsEnded)
     , testCase "wss a un puerto cerrado: no disponible, sin que escape la excepción de conexión" $ do
         env <-
-          newEnv localConfig{configEndpoint = either (error . show) id (mkEndpoint "https://127.0.0.1:1")}
+          newEnv (withEndpoint (either (error . show) id (mkEndpoint "https://127.0.0.1:1")) localConfig)
         awaitViaWebSocket env Confirmed 1 sig >>= (@?= WsUnavailable)
     , testCase
         "wss contra un servidor que no habla TLS: no disponible, sin que escape el fallo del apretón"
