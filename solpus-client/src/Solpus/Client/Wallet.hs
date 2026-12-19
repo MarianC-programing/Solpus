@@ -12,7 +12,8 @@ Una clave privada es la operación más sensible del proyecto, así que:
   nunca se invoca.
 * Ningún error contiene la clave, su contenido, el texto de la variable de
   entorno ni la ruta del archivo ('WalletError' son constructores sin datos).
-* El archivo se abre sin seguir enlaces simbólicos y todas las comprobaciones
+* El archivo se abre sin seguir enlaces simbólicos y sin bloquear (una FIFO
+  se rechaza al instante en lugar de colgar la carga), y todas las comprobaciones
   (tipo, dueño, permisos y tamaño) se hacen sobre el descriptor ya abierto,
   de modo que no hay carrera entre comprobar y leer.
 * Se rechaza cualquier permiso de grupo u otros, y también bits de ejecución:
@@ -62,7 +63,7 @@ import System.Posix.Files
   , isRegularFile
   )
 import System.Posix.IO
-  ( OpenFileFlags (nofollow)
+  ( OpenFileFlags (nofollow, nonBlock)
   , OpenMode (ReadOnly)
   , closeFd
   , defaultFileFlags
@@ -114,7 +115,9 @@ clave válida.
 -}
 loadWalletFile :: FilePath -> IO (Either SolpusError Wallet)
 loadWalletFile path = do
-  opened <- try (openFd path ReadOnly defaultFileFlags{nofollow = True})
+  -- nonBlock: abrir una FIFO en solo lectura se bloquearia hasta que alguien
+  -- escriba; asi se abre al momento y se rechaza por no ser un archivo regular.
+  opened <- try (openFd path ReadOnly defaultFileFlags{nofollow = True, nonBlock = True})
   case opened of
     Left err -> pure (Left (WalletFailed (classifyOpen err)))
     Right fd -> do

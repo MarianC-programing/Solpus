@@ -62,8 +62,10 @@ class (Monad m) => MonadSolanaRead m where
   -}
   getBalance :: Address -> m (Either SolpusError Lamports)
 
-  {- | Estado de una firma, o 'Nothing' si el nodo no la conoce. Se consulta a
-  @confirmed@ y busca también en el historial reciente.
+  {- | Estado de una firma, o 'Nothing' si el nodo no la conoce. La consulta
+  (@getSignatureStatuses@) no tiene parámetro de commitment: pide buscar
+  también en el historial (@searchTransactionHistory@) y el nivel que se
+  devuelve es el @confirmationStatus@ que informa el nodo.
   -}
   getSignatureStatus :: Signature -> m (Either SolpusError (Maybe SignatureStatus))
 
@@ -73,8 +75,9 @@ class (Monad m) => MonadSolanaRead m where
   {- | Espera a que una firma alcance un nivel de confirmación, hasta el límite
   de segundos dado. Si el nodo informa que la transacción falló, devuelve
   'TransactionFailed'; si no llega a tiempo, 'ConfirmationTimeout'. La
-  decisión final se toma con 'getSignatureStatus', no con textos del
-  transporte.
+  decisión final se toma siempre con el estado que informa el nodo
+  ('getSignatureStatus'): un aviso por WebSocket solo adelanta la consulta, no
+  la sustituye.
   -}
   awaitConfirmation :: Commitment -> Int -> Signature -> m (Either SolpusError SignatureStatus)
 

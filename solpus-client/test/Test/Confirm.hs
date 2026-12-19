@@ -142,7 +142,19 @@ fallbackTests :: TestTree
 fallbackTests =
   testGroup
     "espera sin WebSocket: decide el estado"
-    [ testCase "ya finalizada: se devuelve el estado" $
+    [ testCase "la consulta de estado lleva la firma y pide buscar en el historial" $
+        withFakeNode (statusNode (okEntry "finalized")) $ \config seen -> do
+          env <- newEnv config
+          _ <- runSolpusIO env (awaitConfirmation Confirmed 1 sig)
+          calls <- readIORef seen
+          case lookup "getSignatureStatuses" calls of
+            Nothing -> assertFailure "no se llamó a getSignatureStatuses"
+            Just body -> do
+              assertBool "el cuerpo no lleva la firma" (T.unpack (signatureText sig) `isInfixOf` body)
+              assertBool
+                "el cuerpo no pide searchTransactionHistory=true"
+                ("\"searchTransactionHistory\":true" `isInfixOf` body)
+    , testCase "ya finalizada: se devuelve el estado" $
         withFakeNode (statusNode (okEntry "finalized")) $ \config _ -> do
           env <- newEnv config
           runSolpusIO env (awaitConfirmation Confirmed 1 sig)
