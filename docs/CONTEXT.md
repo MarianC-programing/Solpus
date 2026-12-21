@@ -1,6 +1,6 @@
 # Solpus — Contexto y estado de la sesión
 
-> Última actualización: 2026-11-20 · Sesión 5
+> Última actualización: 2026-12-08 · Sesión 6
 > Leer este archivo antes de continuar (regla 1 del `CLAUDE.md` general).
 
 ## 1. Qué es el proyecto
@@ -205,6 +205,20 @@ ningún `.cabal` en `/home/marian01/ProyectosDev/`.
   inválidos; altura y estado vienen del mismo nodo; revisión no independiente.
 - Integración en CI (issue #30, PR #31, mergeado): job informativo `integration` con el
   validador fijado por `scripts/install-validator.sh`.
+- Auditoría de seguridad `run-1` (commit `b56f7fe`, informe en
+  `~/security-audit-skill/Solpus/run-1/`): un hallazgo confirmado (medio), tres
+  leads por validar y notas de hardening. La autorrevisión del #10 no lo
+  detectó: `transferAndConfirm` devolvía el error crudo del nodo
+  (`NetworkFailure`, `RpcError`, `InvalidResponse`) tras el envío, sin la firma,
+  y un llamador que reintentara podía pagar dos veces. **Corregido en el issue
+  #33** (rama `fix/33-preservar-firma-tras-envio`, apilada sobre la rama del
+  #10, aún sin publicar): tras un envío, un fallo no definitivo devuelve
+  `ConfirmationTimeout` con la firma, o el `SubmissionUncertain` original si
+  falla la resolución; `TransactionFailed` se informa sin cambios. Seis pruebas
+  nuevas (27 en `solpus-app`), incluida una a nivel de llamador que reintenta;
+  las dos mutaciones que revierten cada cambio fallan 3 pruebas cada una. El
+  resto (leads, hardening y `WsConfirmed` con verificación HTTP incondicional,
+  decisión del 2026-12-08) va en el issue #34.
 
 ### Desviaciones respecto al plan (issue #2)
 - **Hooks nativos de Git en lugar de `lefthook`/`pre-commit`**: cero
@@ -241,10 +255,13 @@ ningún `.cabal` en `/home/marian01/ProyectosDev/`.
 ## 5. Siguiente paso
 
 1. Issue #10: commits, revisión (dos pasadas), push con su PR y merge con
-   autorización. Pendiente decidir si se abre un issue para un paquete de
-   integración que pruebe `transferAndConfirm` contra el validador.
-2. Issue #11: cuenta asociada y `transferChecked`.
-3. Seguimiento (P3): #25 a #29 (mensaje de `RpcError`, excepciones relanzadas,
+   autorización. La rama `fix/33-...` se apila sobre la del #10: publicar
+   primero la del #10 y después la del #33. Pendiente decidir si se abre un
+   issue para un paquete de integración que pruebe `transferAndConfirm`
+   contra el validador.
+2. Issue #34: leads y hardening de la auditoría `run-1`.
+3. Issue #11: cuenta asociada y `transferChecked`.
+4. Seguimiento (P3): #25 a #29 (mensaje de `RpcError`, excepciones relanzadas,
    redirecciones HTTP, ELOOP, `Show` de `Wallet`).
 
 ## 6. Archivos relevantes
