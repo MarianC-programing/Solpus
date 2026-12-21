@@ -41,6 +41,17 @@ grande de dependencias (127 paquetes en una compilación en frío, incluidos
 9. La URL del nodo se trata como secreto: nunca aparece en errores ni logs, y
    el `Show` de `Endpoint` oculta ruta y consulta. Los errores de red usan un
    texto fijo sin la petición (issue #7).
+10. La verdad de una confirmación la decide el estado de la firma
+    (`getSignatureStatuses`), no el texto de `awaitSignature`, que mezcla fallo
+    en cadena, error RPC, trama ilegible y timeout. El WebSocket solo sirve
+    para enterarse pronto; una conexión por espera, cerrada siempre. Para
+    `wss://` se usa `wuss` 2.0.2.0 (la última compatible con GHC 9.6.7; la
+    2.0.2.7 exige `base` 4.20), con `allow-newer: wuss:data-default` acotado a
+    ese paquete (issue #10).
+11. Un envío incierto nunca se reenvía a ciegas. Se declara expirado solo si la
+    altura supera `lastValidBlockHeight` más un margen y una segunda consulta
+    sigue sin ver la firma; rehacer la transferencia es opt-in
+    (`policyMaxResubmissions`, por defecto 0) (issue #10).
 
 ## Consecuencias
 

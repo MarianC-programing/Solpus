@@ -39,14 +39,19 @@ import Network.Solana.RPC.HTTP.Transaction (getFeeForMessage, requestAirdrop)
 import Network.Solana.RPC.WebSocket
 import Network.Web3.Provider (Provider (HttpProvider), runWeb3')
 import Network.WebSockets qualified as WS
-import Solpus.Client.Class (MonadSolana (..), MonadSolanaRead (..), Transfer (..))
+import Solpus.Client.Class
+  ( MonadSolana (..)
+  , MonadSolanaRead (..)
+  , SignatureStatus (..)
+  , Transfer (..)
+  )
 import Solpus.Client.Config (Config (..), localConfig)
 import Solpus.Client.Rpc
 import Solpus.Client.Tx (SignedTransfer (..), buildTransfer)
 import Solpus.Client.Wallet (Wallet, loadWalletFile)
 import Solpus.Core.Error (SolpusError (..))
 import Solpus.Core.Lamports (Lamports (..))
-import Solpus.Core.Types (Address, Commitment (..))
+import Solpus.Core.Types (Address, Commitment (..), signatureFromBytes)
 import Solpus.Core.Validate (parseAddress)
 import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Environment (lookupEnv)
@@ -126,6 +131,55 @@ tests confirmedEnv finalizedEnv =
           pure (finalized == Right (Lamports 1_000_000_000))
         balanceOf confirmedEnv address >>= (@?= Right (Lamports 1_000_000_000))
     , transferTests
+    , confirmationTests
+    ]
+
+{- | Confirmación por WebSocket y lectura de estado/altura (issue #10).
+La lógica de decisión de reintentos vive en solpus-app y se prueba allí con
+un monad guionado; aquí se verifican las primitivas contra el validador real.
+-}
+confirmationTests :: TestTree
+confirmationTests =
+  testGroup
+    "confirmación"
+    [ testCase "una transferencia se confirma por WebSocket en pocos segundos" $
+        withWallet $ \key address wallet -> do
+          fund key 2_000_000_000
+          env <- newEnvWith localConfig (Just wallet)
+          (_, recipient) <- newKey
+          sent <- runSolpusIO env (submitTransfer (Transfer address recipient (Lamports 500_000_000)))
+          signature <- either (assertFailure . show) pure sent
+          start <- getPOSIXTime
+          result <- runSolpusIO env (awaitConfirmation Confirmed 30 signature)
+          elapsed <- subtract start <$> getPOSIXTime
+          putStrLn ("  [informativo] confirmed tras " <> show elapsed <> " s de espera")
+          status <- either (assertFailure . ("no se confirmó: " <>) . show) pure result
+          statusFailure status @?= Nothing
+          assertBool "tardó demasiado para confirmed" (elapsed < 15)
+          balanceOf env recipient >>= (@?= Right (Lamports 500_000_000))
+          runSolpusIO env (getSignatureStatus signature) >>= \r -> assertBool "la firma debe tener estado" (either (const False) (/= Nothing) r)
+    , testCase "una transferencia llega a finalized cuando se pide" $
+        withWallet $ \key address wallet -> do
+          fund key 2_000_000_000
+          env <- newEnvWith localConfig (Just wallet)
+          (_, recipient) <- newKey
+          sent <- runSolpusIO env (submitTransfer (Transfer address recipient (Lamports 500_000_000)))
+          signature <- either (assertFailure . show) pure sent
+          result <- runSolpusIO env (awaitConfirmation Finalized 60 signature)
+          status <- either (assertFailure . ("no finalizó: " <>) . show) pure result
+          statusLevel status @?= Just Finalized
+    , testCase "una firma desconocida: el estado es Nothing y la espera acaba en ConfirmationTimeout" $ do
+        env <- newEnv localConfig
+        let unknown = either (error . show) id (signatureFromBytes (BS.replicate 64 7))
+        runSolpusIO env (getSignatureStatus unknown) >>= (@?= Right Nothing)
+        result <- runSolpusIO env (awaitConfirmation Confirmed 2 unknown)
+        case result of
+          Left (ConfirmationTimeout _) -> pure ()
+          other -> assertFailure ("se esperaba ConfirmationTimeout: " <> show other)
+    , testCase "la altura de bloque se lee y avanza" $ do
+        env <- newEnv localConfig
+        first <- runSolpusIO env getBlockHeight >>= either (assertFailure . show) pure
+        eventually 15 $ either (const False) (> first) <$> runSolpusIO env getBlockHeight
     ]
 
 -- | Transferencias reales contra el validador (issue #9).

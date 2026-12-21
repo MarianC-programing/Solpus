@@ -12,12 +12,15 @@ library
   import:           warnings
   exposed-modules:  Solpus.Client.Class
                     Solpus.Client.Config
+                    Solpus.Client.Confirm
                     Solpus.Client.InMemory
+                    Solpus.Client.Env
                     Solpus.Client.Info
                     Solpus.Client.Rpc
                     Solpus.Client.Tx
                     Solpus.Client.Wallet
-  build-depends:    base                >=4.18 && <4.19
+  build-depends:    aeson
+                  , base                >=4.18 && <4.19
                   , bytestring          >=0.11 && <0.12
                   , containers          >=0.6  && <0.7
                   , http-client
@@ -29,6 +32,8 @@ library
                   , transformers        >=0.6  && <0.7
                   , unix                >=2.8  && <2.9
                   , web3-provider       >=1.1  && <1.2
+                  , websockets
+                  , wuss                ==2.0.2.0
                   , solpus-core
   hs-source-dirs:   src
   default-language: GHC2021
@@ -38,6 +43,7 @@ test-suite unit
   type:             exitcode-stdio-1.0
   main-is:          Main.hs
   other-modules:    Test.Config
+                    Test.Confirm
                     Test.InMemory
                     Test.Rpc
                     Test.Transfer
@@ -62,6 +68,7 @@ test-suite unit
                   , text                >=2.0  && <2.1
                   , unix                >=2.8  && <2.9
                   , web3-provider       >=1.1  && <1.2
+                  , websockets
 
 -- Contra solana-test-validator; se omite salvo con SOLANA_INTEGRATION=1.
 test-suite integration

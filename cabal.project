@@ -13,3 +13,8 @@ index-state: 2026-11-13T18:09:53Z
 -- Las suites de pruebas se construyen con `cabal build all` y se ejecutan con
 -- `cabal test all`.
 tests: True
+
+-- wuss 2.0.2.0 (la última compatible con GHC 9.6.7) acota data-default a 0.7;
+-- el proyecto congela 0.8.0.2. La API que usa (`def`) es la misma. Acotado a
+-- este único paquete (issue #10).
+allow-newer: wuss:data-default
