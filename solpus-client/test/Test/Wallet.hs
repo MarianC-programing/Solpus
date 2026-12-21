@@ -21,8 +21,15 @@ import Solpus.Core.Types (addressBytes)
 import System.Directory (createDirectory, removeDirectoryRecursive)
 import System.Environment (setEnv, unsetEnv)
 import System.FilePath ((</>))
-import System.Posix.Files (createSymbolicLink, setFileMode)
+import System.Posix.Files
+  ( createNamedPipe
+  , createSymbolicLink
+  , fileOwner
+  , getFileStatus
+  , setFileMode
+  )
 import System.Posix.Temp (mkdtemp)
+import System.Posix.User (getEffectiveUserID)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -137,6 +144,21 @@ fileTests =
           let path = dir </> "id.json"
           writeKey path (validJson <> replicate (maxKeyFileBytes + 10) ' ')
           loadWalletFile path >>= expectError WalletFileTooLarge
+    , testCase "una FIFO se rechaza sin bloquear la carga" $
+        withTempDir $ \dir -> do
+          let pipe = dir </> "id.fifo"
+          createNamedPipe pipe 0o600
+          -- Sin O_NONBLOCK, abrirla en solo lectura se queda esperando a un
+          -- escritor que nunca llega: la carga entera quedaria colgada.
+          loadWalletFile pipe >>= expectError WalletNotRegularFile
+    , testCase "un archivo regular de otro usuario se rechaza con WalletWrongOwner" $ do
+        -- /etc/passwd es de root y legible por todos; el dueño se comprueba
+        -- antes que los permisos y que el contenido, que ni se lee.
+        status <- getFileStatus "/etc/passwd"
+        uid <- getEffectiveUserID
+        if fileOwner status == uid
+          then pure () -- ejecutando como su propio dueño (p. ej. root): no aplica
+          else loadWalletFile "/etc/passwd" >>= expectError WalletWrongOwner
     ]
 
 formatTests :: TestTree

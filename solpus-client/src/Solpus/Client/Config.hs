@@ -17,10 +17,18 @@ module Solpus.Client.Config
   , WsTarget (..)
   , wsTarget
 
-    -- * Configuración
-  , Config (..)
+    -- * Configuración (abstracta: solo se modifica con los setters que validan)
+  , Config
+  , configEndpoint
+  , configCommitment
+  , configTimeoutSeconds
+  , configAllowMainnet
   , mkConfig
   , localConfig
+  , withEndpoint
+  , withCommitment
+  , withTimeoutSeconds
+  , withAllowMainnet
   , minTimeoutSeconds
   , maxTimeoutSeconds
   ) where
@@ -123,12 +131,26 @@ mkEndpoint url
       (scheme, rest) <- splitScheme url
       let authority = T.takeWhile (`notElem` ("/?#" :: String)) rest
       host <- parseAuthority authority
-      if scheme == Http && not (isLocalHost host)
+      -- El WebSocket de un nodo local está en el puerto siguiente: con el 65535
+      -- no habría puerto válido.
+      if scheme == Http && (not (isLocalHost host) || explicitPortOf authority == Just 65535)
         then Left InvalidEndpoint
         else Right (Endpoint url)
 
 maxEndpointChars :: Int
 maxEndpointChars = 2048
+
+-- | El puerto escrito en la autoridad, si lo hay y es numérico.
+explicitPortOf :: Text -> Maybe Int
+explicitPortOf authority =
+  let afterHost = case T.stripPrefix "[" authority of
+        Just inner -> T.drop 1 (snd (T.breakOn "]" inner))
+        Nothing -> snd (T.breakOn ":" authority)
+   in case T.stripPrefix ":" afterHost of
+        Just digits
+          | not (T.null digits) && T.all isDigit digits ->
+              Just (T.foldl' (\acc c -> acc * 10 + fromEnum c - fromEnum '0') 0 digits)
+        _ -> Nothing
 
 splitScheme :: Text -> Either ValidationError (Scheme, Text)
 splitScheme url = case (T.stripPrefix "https://" url, T.stripPrefix "http://" url) of
@@ -194,20 +216,61 @@ originOnly url =
       hidden = T.length body > T.length authority
    in scheme <> "://" <> authority <> (if hidden then "/..." else "")
 
--- | Cómo hablar con el nodo.
+{- | Cómo hablar con el nodo.
+
+Es abstracta a propósito: el constructor y los campos no se exportan, de modo
+que no se puede saltar la validación del timeout con una actualización de
+registro. Se construye con 'mkConfig' o 'localConfig' y se modifica con
+'withEndpoint', 'withCommitment', 'withTimeoutSeconds' y 'withAllowMainnet'.
+-}
 data Config = Config
-  { configEndpoint :: !Endpoint
-  , configCommitment :: !Commitment
-  -- ^ Nivel de commitment de las lecturas. Por defecto 'Confirmed'.
-  , configTimeoutSeconds :: !Int
-  -- ^ Tiempo máximo de espera de una respuesta.
-  , configAllowMainnet :: !Bool
-  {- ^ Permite gastar fondos reales: sin esto, 'submitTransfer' rechaza los
-  nodos de mainnet-beta. Por defecto 'False'; activarlo requiere la
-  decisión escrita que pide D5.
-  -}
+  { cfgEndpoint :: !Endpoint
+  , cfgCommitment :: !Commitment
+  , cfgTimeoutSeconds :: !Int
+  , cfgAllowMainnet :: !Bool
   }
   deriving (Eq, Show)
+
+-- | El nodo al que se conecta.
+configEndpoint :: Config -> Endpoint
+configEndpoint = cfgEndpoint
+
+-- | Nivel de commitment de las lecturas. Por defecto 'Confirmed'.
+configCommitment :: Config -> Commitment
+configCommitment = cfgCommitment
+
+-- | Tiempo máximo de espera de una respuesta, en segundos.
+configTimeoutSeconds :: Config -> Int
+configTimeoutSeconds = cfgTimeoutSeconds
+
+{- | Si se permite gastar fondos reales: sin esto, 'submitTransfer' rechaza los
+nodos de mainnet-beta. Por defecto 'False'; activarlo requiere la decisión
+escrita que pide D5.
+-}
+configAllowMainnet :: Config -> Bool
+configAllowMainnet = cfgAllowMainnet
+
+withEndpoint :: Endpoint -> Config -> Config
+withEndpoint endpoint config = config{cfgEndpoint = endpoint}
+
+withCommitment :: Commitment -> Config -> Config
+withCommitment commitment config = config{cfgCommitment = commitment}
+
+-- | Cambia el timeout, con los mismos límites que 'mkConfig'.
+withTimeoutSeconds :: Int -> Config -> Either ValidationError Config
+withTimeoutSeconds timeout config = do
+  validTimeout timeout
+  Right config{cfgTimeoutSeconds = timeout}
+
+-- | Permite o no gastar fondos reales. Ver 'configAllowMainnet'.
+withAllowMainnet :: Bool -> Config -> Config
+withAllowMainnet allow config = config{cfgAllowMainnet = allow}
+
+validTimeout :: Int -> Either ValidationError ()
+validTimeout timeout
+  | timeout < minTimeoutSeconds || timeout > maxTimeoutSeconds =
+      Left (InvalidTimeout minTimeoutSeconds maxTimeoutSeconds)
+  | otherwise = Right ()
 
 -- | Timeout mínimo permitido, en segundos.
 minTimeoutSeconds :: Int
@@ -221,9 +284,8 @@ maxTimeoutSeconds = 300
 mkConfig :: Text -> Commitment -> Int -> Either ValidationError Config
 mkConfig url commitment timeout = do
   endpoint <- mkEndpoint url
-  if timeout < minTimeoutSeconds || timeout > maxTimeoutSeconds
-    then Left (InvalidTimeout minTimeoutSeconds maxTimeoutSeconds)
-    else Right (Config endpoint commitment timeout False)
+  validTimeout timeout
+  Right (Config endpoint commitment timeout False)
 
 -- | Validador local en el puerto por defecto, con @confirmed@ y 30 s.
 localConfig :: Config

@@ -13,11 +13,11 @@ for tool in fourmolu hlint; do
   }
 done
 
-files=$(git diff --cached --name-only --diff-filter=ACM -- '*.hs')
-[ -z "$files" ] && exit 0
-
 cd "$root"
-# shellcheck disable=SC2086
-fourmolu --mode check $files
-# shellcheck disable=SC2086
-hlint $files
+# Los nombres se pasan separados por NUL: un nombre con espacios o que empiece
+# por guion no se parte ni se interpreta como opción.
+staged() { git diff --cached -z --name-only --diff-filter=ACM -- '*.hs'; }
+[ -z "$(staged | tr -d '\0')" ] && exit 0
+
+staged | xargs -0 fourmolu --mode check --
+staged | xargs -0 hlint --

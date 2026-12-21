@@ -2,6 +2,7 @@
 
 module Test.Config (tests) where
 
+import Data.Functor (void)
 import Data.List (isInfixOf)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -78,7 +79,7 @@ endpointTests =
           Left e -> fail (show e)
           Right endpoint -> do
             (T.unpack secret `isInfixOf` show endpoint) === False
-            (T.unpack secret `isInfixOf` show (Config endpoint Confirmed 5 False)) === False
+            (T.unpack secret `isInfixOf` show (withEndpoint endpoint localConfig)) === False
             endpointText endpoint === url
     ]
 
@@ -104,4 +105,25 @@ configTests =
         assertBool "timeout dentro del rango" $
           configTimeoutSeconds localConfig >= minTimeoutSeconds
             && configTimeoutSeconds localConfig <= maxTimeoutSeconds
+    , testCase "withTimeoutSeconds valida el rango igual que mkConfig" $ do
+        fmap configTimeoutSeconds (withTimeoutSeconds 60 localConfig) @?= Right 60
+        fmap configTimeoutSeconds (withTimeoutSeconds 0 localConfig) @?= Left (InvalidTimeout 1 300)
+        fmap configTimeoutSeconds (withTimeoutSeconds 301 localConfig) @?= Left (InvalidTimeout 1 300)
+        fmap configTimeoutSeconds (withTimeoutSeconds (-1) localConfig) @?= Left (InvalidTimeout 1 300)
+    , testCase "los setters solo cambian su campo" $ do
+        let changed = withAllowMainnet True (withCommitment Finalized localConfig)
+        configAllowMainnet changed @?= True
+        configCommitment changed @?= Finalized
+        configEndpoint changed @?= configEndpoint localConfig
+        configTimeoutSeconds changed @?= configTimeoutSeconds localConfig
+        configAllowMainnet localConfig @?= False
+    , testCase "un nodo local http en el 65535 se rechaza: su WebSocket sería el 65536" $ do
+        void (mkEndpoint "http://127.0.0.1:65535") @?= Left InvalidEndpoint
+        void (mkEndpoint "http://localhost:65535/") @?= Left InvalidEndpoint
+        void (mkEndpoint "http://[::1]:65535") @?= Left InvalidEndpoint
+        void (mkEndpoint "http://127.0.0.1:65534") @?= Right ()
+        fmap (wsPort . wsTarget) (mkEndpoint "http://127.0.0.1:65534") @?= Right 65535
+        -- con https o con un proveedor el puerto no se incrementa
+        void (mkEndpoint "https://127.0.0.1:65535") @?= Right ()
+        fmap (wsPort . wsTarget) (mkEndpoint "https://127.0.0.1:65535") @?= Right 65535
     ]

@@ -44,7 +44,7 @@ import Network.Solana.RPC.HTTP.Types
   , defaultConfigObject
   )
 import Network.Web3.Provider (Provider (HttpProvider), Web3Error (..))
-import Solpus.Client.Config (Config (..), endpointText)
+import Solpus.Client.Config (Config, configEndpoint, configTimeoutSeconds, endpointText)
 import Solpus.Client.Wallet (Wallet)
 import Solpus.Core.Error (SolpusError (..))
 
@@ -93,7 +93,7 @@ translating action =
 -- | Error JSON-RPC del nodo, o respuesta que no se pudo interpretar.
 classifyJsonRpc :: JsonRpcException -> SolpusError
 classifyJsonRpc (CallException err) =
-  RpcError (Rpc.errCode err) (Rpc.errMessage err)
+  RpcError (Rpc.errCode err) (T.take maxNodeTextChars (Rpc.errMessage err))
 classifyJsonRpc (ParsingException why) = InvalidResponse (bounded why)
 
 {- | Fallo de red. El texto es fijo por tipo de fallo y __no incluye la URL__
@@ -116,6 +116,11 @@ classifyWeb3 (JsonRpcFail why) = InvalidResponse ("fallo JSON-RPC: " <> bounded 
 classifyWeb3 (ParserFail why) = InvalidResponse ("respuesta ilegible: " <> bounded why)
 classifyWeb3 (UserFail why) = InvalidResponse ("fallo del proveedor: " <> bounded why)
 
--- | Acota el texto que viene del nodo para que no pueda crecer sin límite.
+{- | Acota el texto que viene del nodo para que no pueda crecer sin límite.
+| Tope de caracteres de cualquier texto que venga del nodo.
+-}
+maxNodeTextChars :: Int
+maxNodeTextChars = 200
+
 bounded :: String -> Text
-bounded = T.take 200 . T.pack
+bounded = T.take maxNodeTextChars . T.pack

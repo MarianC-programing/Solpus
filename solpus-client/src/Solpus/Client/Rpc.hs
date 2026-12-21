@@ -37,6 +37,7 @@ module Solpus.Client.Rpc
   , classifyHttp
   , classifyWeb3
   , mainnetGenesisHash
+  , sendSigned
   ) where
 
 import Control.Exception (Handler (..), catches)
@@ -46,6 +47,7 @@ import Data.Text qualified as T
 import Data.Word (Word64)
 import Network.HTTP.Client (HttpException (..))
 import Network.JsonRpc.TinyClient (JsonRpc (..), JsonRpcException (..))
+import Network.JsonRpc.TinyClient qualified as Rpc
 import Network.Solana.Core.Account (Lamport (..))
 import Network.Solana.Core.Crypto
   ( SolanaPublicKey
@@ -66,7 +68,7 @@ import Network.Solana.RPC.HTTP.Types
   )
 import Network.Web3.Provider (Provider (HttpProvider), runWeb3With)
 import Solpus.Client.Class (MonadSolana (..), MonadSolanaRead (..), Transfer (..))
-import Solpus.Client.Config (Config (..), endpointText)
+import Solpus.Client.Config (configAllowMainnet, configCommitment, configEndpoint, endpointText)
 import Solpus.Client.Confirm (awaitIO, fetchBlockHeight, fetchSignatureStatus)
 import Solpus.Client.Env
 import Solpus.Client.Tx (SignedTransfer (..), buildTransfer)
@@ -138,8 +140,11 @@ fetchLatestBlockhash env =
       <$> runWeb3With (envManager env) (providerOf env) (getLatestBlockhashWith confirmedOptions)
 
 {- | Envía la transacción ya firmada. Un error JSON-RPC del nodo (por ejemplo
-una comprobación previa fallida) significa que no entró; cualquier otro fallo
-después de enviar es incierto y devuelve la firma y la última altura válida.
+una comprobación previa fallida) significa que no entró, con una excepción: si
+el nodo dice que esa transacción "ya fue procesada" es que sí entró, y se
+devuelve su firma (la misma, porque el payload es idéntico) para que quien
+llama la confirme en lugar de rehacer el pago. Cualquier otro fallo después de
+enviar es incierto y devuelve la firma y la última altura válida.
 -}
 sendSigned :: Env -> SignedTransfer -> Word64 -> IO (Either SolpusError Signature)
 sendSigned env signed lastValid =
@@ -163,10 +168,22 @@ sendSigned env signed lastValid =
         | T.pack (toBase58String (getSolanaSignatureRaw nodeSignature)) == signatureText signature ->
             Right signature
         | otherwise -> Left (InternalError "el nodo devolvió una firma distinta de la calculada")
-  onJsonRpc (CallException err) = pure (Left (classifyJsonRpc (CallException err)))
+  onJsonRpc (CallException err)
+    | alreadyProcessed err = pure (Right signature)
+    | otherwise = pure (Left (classifyJsonRpc (CallException err)))
   onJsonRpc _ = pure (Left uncertain)
   onHttp err@(InvalidUrlException _ _) = pure (Left (classifyHttp err))
   onHttp _ = pure (Left uncertain)
+
+{- | El nodo informa de que la transacción ya fue procesada (Agave: error
+@-32002@ con "already been processed", verificado contra el validador 4.4.1).
+Depende del texto del nodo; si otro nodo lo redacta distinto, se cae en el
+'RpcError' de siempre, y esa limitación queda documentada.
+-}
+alreadyProcessed :: Rpc.RpcError -> Bool
+alreadyProcessed err =
+  Rpc.errCode err == (-32002)
+    && "already been processed" `T.isInfixOf` T.toLower (Rpc.errMessage err)
 
 -- | @getLatestBlockhash@ con objeto de configuración (commitment).
 getLatestBlockhashWith ::

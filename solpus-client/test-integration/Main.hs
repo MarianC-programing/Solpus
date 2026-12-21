@@ -45,7 +45,7 @@ import Solpus.Client.Class
   , SignatureStatus (..)
   , Transfer (..)
   )
-import Solpus.Client.Config (Config (..), localConfig)
+import Solpus.Client.Config (localConfig, withCommitment)
 import Solpus.Client.Rpc
 import Solpus.Client.Tx (SignedTransfer (..), buildTransfer)
 import Solpus.Client.Wallet (Wallet, loadWalletFile)
@@ -97,7 +97,7 @@ main = do
 run :: IO ()
 run = do
   confirmedEnv <- newEnv localConfig
-  finalizedEnv <- newEnv localConfig{configCommitment = Finalized}
+  finalizedEnv <- newEnv (withCommitment Finalized localConfig)
   defaultMain $
     localOption (NumThreads 1) $
       withResource (startValidator confirmedEnv) stopValidator $ \_ ->
@@ -107,7 +107,24 @@ tests :: Env -> Env -> TestTree
 tests confirmedEnv finalizedEnv =
   testGroup
     "integración (validador local)"
-    [ testCase "una cuenta nunca usada tiene saldo cero" $ do
+    [ testCase "reenviar la misma transacción ya procesada devuelve su firma, no un error" $
+        withWallet $ \key address wallet -> do
+          fund key 2_000_000_000
+          env <- newEnvWith localConfig (Just wallet)
+          (_, recipient) <- newKey
+          bh <- latestBlockhash
+          let transfer = Transfer address recipient (Lamports 100_000_000)
+          signed <- either (assertFailure . show) pure (buildTransfer wallet bh transfer)
+          let sig = signedSignature signed
+          sendSigned env signed 1_000_000 >>= (@?= Right sig)
+          runSolpusIO env (awaitConfirmation Confirmed 30 sig) >>= \r -> assertBool (show r) (isRight r)
+          -- El nodo responde -32002 "already been processed": se devuelve la misma firma.
+          sendSigned env signed 1_000_000 >>= (@?= Right sig)
+          eventually 20 ((== Right (Lamports 100_000_000)) <$> balanceOf env recipient)
+          threadDelay 2_000_000
+          -- Y el pago no se duplica.
+          balanceOf env recipient >>= (@?= Right (Lamports 100_000_000))
+    , testCase "una cuenta nunca usada tiene saldo cero" $ do
         (_, address) <- newKey
         balanceOf confirmedEnv address >>= (@?= Right (Lamports 0))
     , testCase "el saldo a confirmed es correcto justo tras confirmar un airdrop" $ do
