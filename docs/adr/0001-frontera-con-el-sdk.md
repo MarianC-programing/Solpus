@@ -52,6 +52,18 @@ grande de dependencias (127 paquetes en una compilación en frío, incluidos
     altura supera `lastValidBlockHeight` más un margen y una segunda consulta
     sigue sin ver la firma; rehacer la transferencia es opt-in
     (`policyMaxResubmissions`, por defecto 0) (issue #10).
+12. Tras un envío, ningún error genérico se devuelve crudo: se conserva la firma
+    (`ConfirmationTimeout`) o el `SubmissionUncertain` original, para que quien
+    llama consulte el estado en lugar de reenviar (issue #33, auditoría run-1).
+13. El WebSocket solo avisa: tras una notificación se consulta siempre el estado
+    por HTTP, y solo se confirma si el nodo lo corrobora. Un endpoint WebSocket
+    manipulado no puede fabricar una confirmación. Esto sustituye al atajo
+    «notificación terminal = éxito» de la decisión 10 (issue #34).
+14. Un `RpcError` al enviar significa que no entró, con una excepción medida
+    contra Agave 4.4.1: reenviar el mismo payload devuelve `-32002 ... already
+    been processed`, y entonces `sendSigned` devuelve su firma. Depende del
+    texto del nodo; otro nodo que lo redacte distinto cae en el `RpcError` de
+    siempre (issue #34).
 
 ## Consecuencias
 

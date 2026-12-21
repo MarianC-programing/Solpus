@@ -152,7 +152,8 @@ ningún `.cabal` en `/home/marian01/ProyectosDev/`.
   envía con preflight a `confirmed`. Nunca reintenta: un fallo de red o una
   respuesta ilegible tras enviar devuelve `SubmissionUncertain` con la firma y
   `lastValidBlockHeight` (el #10 añade resolverlo consultando el estado). Un
-  error JSON-RPC del nodo (`RpcError`) significa que no entró. Caso de uso
+  error JSON-RPC del nodo (`RpcError`) significa que no entró, salvo «ya
+  procesada» (ADR 0001, decisión 14), que devuelve la firma. Caso de uso
   `Solpus.App.Transfer.transferSol` (rechaza importe cero). Pruebas: 62 en
   `solpus-client:unit` (15 nuevas, con un nodo HTTP falso local que comprueba
   orden de llamadas, commitment, guardia de mainnet y que solo hay un envío), 4
